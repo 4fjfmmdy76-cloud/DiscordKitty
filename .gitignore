@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+
+# Models & runtime artifacts
+models/
+*.onnx
+*.bin
+*.wav
+*.mp3
+tmp/
+recordings/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
