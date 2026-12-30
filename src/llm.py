@@ -39,24 +39,34 @@ class OllamaLLM:
         self.base_url = config.ollama_url
         self.model = config.ollama_model
         self.persona = config.persona_path.read_text(encoding="utf-8").strip()
-        self.history = ChatHistory(max_turns=config.max_history_turns)
-        self.history.add("system", self.persona)
+        self.max_turns = config.max_history_turns
+        self.log_transcripts = config.log_transcripts
+        self._histories: dict[int, ChatHistory] = {}
 
-    def reset(self) -> None:
-        self.history.clear()
-        log.info("Chat history reset")
+    def _history(self, session_id: int) -> ChatHistory:
+        history = self._histories.get(session_id)
+        if history is None:
+            history = ChatHistory(max_turns=self.max_turns)
+            history.add("system", self.persona)
+            self._histories[session_id] = history
+        return history
 
-    async def reply(self, user_text: str) -> str:
+    def reset(self, session_id: int) -> None:
+        self._history(session_id).clear()
+        log.info("Chat history reset (session=%s)", session_id)
+
+    async def reply(self, session_id: int, user_text: str) -> str:
         """Send user text to the local Ollama model and return the character's reply."""
         user_text = user_text.strip()
         if not user_text:
             return ""
 
-        self.history.add("user", user_text)
+        history = self._history(session_id)
+        history.add("user", user_text)
 
         payload = {
             "model": self.model,
-            "messages": self.history.messages,
+            "messages": history.messages,
             "stream": False,
             "options": {
                 "temperature": 0.8,
@@ -64,10 +74,17 @@ class OllamaLLM:
             },
         }
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{self.base_url}/api/chat", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(f"{self.base_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+        except httpx.HTTPStatusError as e:
+            log.error("Ollama HTTP error: %s", e.response.status_code)
+            return "I had trouble reaching my brain. Is Ollama running?"
+        except httpx.RequestError as e:
+            log.error("Ollama request failed: %s", e)
+            return "I can't reach my local model right now. Is Ollama running?"
 
         content = (data.get("message") or {}).get("content", "").strip()
         if not content:
@@ -75,8 +92,11 @@ class OllamaLLM:
 
         # Safety net: keep voice replies short
         content = self._shorten_for_voice(content)
-        self.history.add("assistant", content)
-        log.info("LLM reply: %r", content)
+        history.add("assistant", content)
+        if self.log_transcripts:
+            log.info("LLM reply (session=%s): %r", session_id, content)
+        else:
+            log.info("LLM reply generated (session=%s, chars=%d)", session_id, len(content))
         return content
 
     @staticmethod

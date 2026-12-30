@@ -13,9 +13,10 @@ log = logging.getLogger(__name__)
 
 
 class WhisperSTT:
-    def __init__(self, model_size: str = "base", device: str = "cpu") -> None:
+    def __init__(self, model_size: str = "base", device: str = "cpu", log_transcripts: bool = False) -> None:
         self.model_size = model_size
         self.device = device
+        self.log_transcripts = log_transcripts
         self._model = None
 
     def _ensure_loaded(self) -> None:
@@ -41,5 +42,8 @@ class WhisperSTT:
             vad_filter=True,  # ignore non-speech segments
         )
         text = " ".join(segment.text.strip() for segment in segments).strip()
-        log.info("STT: %r", text)
+        if self.log_transcripts:
+            log.info("STT: %r", text)
+        else:
+            log.info("STT transcribed (%d chars)", len(text))
         return text
